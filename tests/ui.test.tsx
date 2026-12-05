@@ -97,3 +97,14 @@ it('submits an App Password with explicit consent and displays server errors wit
     }),
   );
 });
+
+it('supports theme switching, marks active navigation, and explains encryption accurately', () => {
+  render(<Dashboard {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to light theme' }));
+  expect(screen.getByRole('button', { name: 'Switch to dark theme' })).toBeTruthy();
+  const settings = screen.getByRole('button', { name: /^Settings$/ });
+  fireEvent.click(settings);
+  expect(settings.getAttribute('aria-current')).toBe('page');
+  expect(screen.getByText(/This service is not end-to-end encrypted/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Sign out other devices' })).toBeTruthy();
+});

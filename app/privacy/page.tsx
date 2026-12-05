@@ -24,6 +24,13 @@ export default function Privacy() {
           verify the exact invited email and approve access. Approval lets the requesting workspace
           owner sync mailbox metadata, read message content and send email.
         </p>
+        <h2>Encryption and server access</h2>
+        <p>
+          This service is not end-to-end encrypted. Credentials are encrypted at rest with
+          AES-256-GCM, and Gmail connections use TLS. The server processes mail to send and sync it.
+          Stored message content, metadata and uploaded PDFs remain accessible to the deployment
+          operator.
+        </p>
         <h2>What is stored</h2>
         <p>
           Profile name and email, encrypted App Passwords (or tokens for legacy OAuth connections),

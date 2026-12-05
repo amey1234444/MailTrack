@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { api, json } from '@/lib/http';
 import { query } from '@/lib/db';
 import { createSession, currentUser } from '@/lib/auth';
-import { sameOrigin, rateLimit, hash, id, seal, HttpError } from '@/lib/security';
+import { sameOrigin, rateLimit, hash, id, seal, HttpError, clientAddress } from '@/lib/security';
 import { verifyMailbox } from '@/lib/mailbox';
 export const maxDuration = 60;
 export const POST = api(async (req) => {
@@ -30,11 +30,7 @@ export const POST = api(async (req) => {
       consent: z.literal(true),
     })
     .parse(await json(req));
-  await rateLimit(
-    `login-ip:${hash(req.headers.get('x-vercel-forwarded-for') || req.headers.get('x-forwarded-for') || 'unknown')}`,
-    20,
-    900,
-  );
+  await rateLimit(`login-ip:${hash(clientAddress(req))}`, 20, 900);
   await rateLimit(`login-email:${hash(input.email)}`, 10, 900);
   let invitation;
   if (input.invite) {

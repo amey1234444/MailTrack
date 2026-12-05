@@ -6,6 +6,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import { query } from './db';
+import { isIP } from 'node:net';
 export const id = () => randomBytes(18).toString('base64url');
 export const token = () => randomBytes(32).toString('base64url');
 export const hash = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -49,20 +50,26 @@ export class HttpError extends Error {
   constructor(
     public status: number,
     message: string,
+    public retryAfter?: number,
   ) {
     super(message);
   }
 }
 export function sameOrigin(req: Request) {
-  if (req.headers.get('origin') !== origin())
+  if (req.headers.get('sec-fetch-site') === 'cross-site' || req.headers.get('origin') !== origin())
     throw new HttpError(403, 'Request origin is not allowed');
 }
 export async function rateLimit(key: string, max: number, seconds: number) {
   const [r] = await query(
-    `INSERT INTO rate_limits(key,hits,reset_at) VALUES($1,1,now()+$2*interval '1 second') ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN rate_limits.reset_at<now() THEN 1 ELSE rate_limits.hits+1 END, reset_at=CASE WHEN rate_limits.reset_at<now() THEN EXCLUDED.reset_at ELSE rate_limits.reset_at END RETURNING hits`,
+    `INSERT INTO rate_limits(key,hits,reset_at) VALUES($1,1,now()+$2*interval '1 second') ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN rate_limits.reset_at<now() THEN 1 ELSE rate_limits.hits+1 END, reset_at=CASE WHEN rate_limits.reset_at<now() THEN EXCLUDED.reset_at ELSE rate_limits.reset_at END RETURNING hits, GREATEST(1,CEIL(EXTRACT(EPOCH FROM(reset_at-now()))))::int AS retry_after`,
     [key, seconds],
   );
-  if (r.hits > max) throw new HttpError(429, 'Too many requests. Please try again later.');
+  if (r.hits > max)
+    throw new HttpError(
+      429,
+      'Too many requests. Please try again later.',
+      r.retry_after || seconds,
+    );
 }
 export function configured() {
   return ['DATABASE_URL', 'TOKEN_ENCRYPTION_KEY'].every((k) => !!process.env[k]);
@@ -73,3 +80,17 @@ export const cookieOptions = {
   sameSite: 'lax' as const,
   path: '/',
 };
+
+// Vercel overwrites this header. Never trust arbitrary client X-Forwarded-For.
+export function clientAddress(req: Request) {
+  const value = process.env.VERCEL === '1' ? req.headers.get('x-vercel-forwarded-for')?.trim() : '';
+  return value && isIP(value) ? value : 'unknown';
+}
+export async function requestLimit(req: Request) {
+  const path = new URL(req.url).pathname;
+  // Cron authenticates its bearer secret before performing any database work.
+  if (path === '/api/cron') return;
+  const bucket = hash(clientAddress(req));
+  const login = path.startsWith('/api/auth/');
+  await rateLimit(`request:${login ? 'auth' : 'api'}:${bucket}`, login ? 40 : 600, 60);
+}

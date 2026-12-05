@@ -70,6 +70,8 @@ export async function syncImap(
         };
         const labels = [...(m.labels || [])].map((l) => names[l] || l);
         if (folder.specialUse && names[folder.specialUse]) labels.push(names[folder.specialUse]);
+        if (folder.path.toUpperCase() === 'INBOX') labels.push('INBOX');
+        if (m.flags?.has('\\Draft')) labels.push('DRAFT');
         if (!m.flags?.has('\\Seen')) labels.push('UNREAD');
         const mid = locator(folder.path, validity, m.uid);
         await saveMailboxMessage(account, {

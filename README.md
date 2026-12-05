@@ -45,7 +45,7 @@ Existing OAuth connections remain supported only if the operator retains their G
 ### 3. Import this repository into Vercel
 
 - Framework: **Next.js**
-- Node.js: **24.x** recommended (minimum 22.13)
+- Node.js: **24.x** (pinned in package.json to match CI and avoid automatic major-version changes)
 - Install command: `npm ci`
 - Build command: `npm run vercel-build` (configured in `vercel.json`)
 - Output: leave the Next.js default
@@ -72,6 +72,8 @@ Keep the encryption key stable and backed up securely. Replacing it makes previo
 ### 4. Deploy — schema initialization is automatic
 
 After setting the environment variables, deploy. The Vercel build validates configuration, runs the test suite, creates a production build, then initializes the schema inside a transaction with an advisory lock. A failed test, build or migration fails deployment. No manual database command is required on Vercel. The database role must be allowed to create tables and indexes.
+
+Vercel Production and Preview variables have separate scopes. For this PR branch, configure `DATABASE_URL`, `TOKEN_ENCRYPTION_KEY` and `CRON_SECRET` for Preview (including any branch restriction), then redeploy. The build prints the environment and failing stage without printing secret values. Do not generate a replacement key for an existing encrypted database.
 
 Use a separate database for preview deployments. Do not point untrusted preview code at your production database. Future schema changes must remain compatible with the previously deployed app because build-time migrations precede traffic promotion.
 
@@ -162,13 +164,13 @@ npm audit --omit=dev
 
 The automated tests include UI component interactions in jsdom and use **PGlite (real embedded PostgreSQL)** for schema and query execution, and stub external Gmail/Google network calls, IMAP/SMTP transports, and the Next cookie adapter. They cover tenant isolation, token encryption, origin enforcement, invitations and state binding, batch/idempotent sends, uncertain-send reconciliation, pixel and click collection, reply matching, full/history sync, expired history, PDF event validation, analytics, CSV export and cascading deletion.
 
-Live App Password authentication, real message delivery, actual Gmail image caching and a deployed Vercel/database combination must be verified with your own credentials after deployment. The dashboard was visually reviewed in the browser preview; subsequent browser interaction checks were blocked by the browser environment, so full browser end-to-end verification is not claimed. Passing local tests is not a guarantee of perfect tracking or production readiness for every scale.
+Live App Password authentication, real message delivery, actual Gmail image caching and a deployed Vercel/database combination must be verified with your own credentials after deployment. The redesigned dashboard has automated component coverage, but browser access to the local preview was blocked; visual, mobile and full browser end-to-end verification remain outstanding. Passing local tests is not a guarantee of perfect tracking or production readiness for every scale.
 
 CI runs tests, TypeScript checks, a production build and the production-dependency vulnerability audit for pushes and pull requests.
 
 ## Deployment validation status
 
-The original GitHub CI run passed. The updated workflow also starts PostgreSQL 16 and runs schema initialization twice to verify first deployment and repeat deployment. Vercel builds run tests before building and initializing the configured database.
+The original GitHub CI run passed. The updated workflow starts PostgreSQL 16, initializes it once, then runs the exact `npm run vercel-build` entry point with disposable preview configuration. This checks configuration validation, production-mode tests, production compilation and repeat schema initialization together. Vercel builds run tests before building and initializing the configured database.
 
 Live App Password authentication, invitation delivery, recipient image loading, PDF rendering in a recipient browser, and production cron execution require a configured deployment and consenting test accounts. These have not been verified against your production services. The app collects mailbox credentials through its secure connection form after deployment. Google client ID and secret are not required.
 
@@ -177,3 +179,22 @@ IMAP visibility is limited to folders exposed by Gmail; expose All Mail, Spam an
 ## Public pages and sign-in
 
 `/` is the product home page, `/login` signs in or creates a workspace using verified Gmail App Password credentials, `/help` explains connection steps, and `/workspace` requires a valid session. `/connect` adds a mailbox to the current workspace. Missing configuration or database failures never fall back to sample data. To allow public signup, leave `ALLOWED_EMAILS` empty; keep an allowlist for a private deployment. Account policies must support App Passwords. Dashboard activity refreshes every 30 seconds while visible; mailbox sync remains periodic.
+
+## Workspace interface and request hardening
+
+The workspace uses a compact, responsive dark/light dashboard, searchable message tables, accessible dialogs, and an interactive seven-calendar-day engagement chart. Keyboard users can inspect daily counts or open the chart data table. The theme preference is stored locally; mailbox data is not stored in browser local storage. Settings explains the actual encryption boundary and can sign out other devices.
+
+Additional safeguards:
+
+- Shared API limits: 600 requests/minute per platform-verified address; authentication routes 40/minute, plus existing App Password limits of 20/IP and 10/email per 15 minutes. Authenticated operations also have a 240/minute user budget. Sync has separate 60/minute and 300/hour budgets. Limits are atomic and persistent in PostgreSQL and fail closed on storage errors. Rejected requests include Retry-After.
+- IP attribution trusts only Vercel's overwritten header when VERCEL=1. Other hosting environments use a shared unknown-address bucket; configure a trusted reverse-proxy strategy before using this at scale elsewhere. Do not trust arbitrary X-Forwarded-For.
+- Every wrapped API mutation validates Origin and rejects cross-site Fetch Metadata. JSON requests require application/json. JSON bodies are limited to 100,000 bytes and PDF multipart requests to 3.5 MB while reading the stream, even without Content-Length. PDF content retains its 3 MB/200-page limit.
+- Successful sign-in replaces the current browser session. Settings can revoke every other workspace session. API responses are no-store. Database statements and queries have time limits.
+- Protected HTML uses fresh CSP script nonces with strict-dynamic; /workspace, /login, /connect, /approve and /d are dynamically rendered. Public static pages retain the baseline CSP. Styles retain unsafe-inline for React styles; this is not a claim that all inline styles are blocked.
+- Malformed document/link tokens are rejected before lookup. Existing ownership checks, encryption, parameterized queries, escaped email HTML and export protections remain in place.
+
+Application limits are not volumetric DDoS protection. Use Vercel's platform firewall, review WAF rules and traffic alerts in the deployment account, and monitor database/hosting usage. No immunity from attacks is claimed. Do not challenge all pixel or document endpoints: Gmail image proxies and recipients must still be able to reach them. No firewall setting or paid service was enabled by this source change.
+
+**Encryption:** MailTrack is not end-to-end encrypted. Credentials are encrypted at rest and Gmail connections use TLS, but the server processes mail and the operator can access stored message content, metadata and PDFs. The UI and privacy page explicitly disclose this.
+
+References: [Geist design system](https://vercel.com/geist/introduction), [Geist colors](https://vercel.com/geist/colors), [Next.js CSP](https://nextjs.org/docs/app/guides/content-security-policy), [OWASP CSRF prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html), [Vercel Firewall](https://vercel.com/docs/vercel-firewall).
