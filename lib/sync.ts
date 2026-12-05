@@ -9,7 +9,7 @@ export function header(m: GmailMessage, name: string) {
 export async function saveMailboxMessage(account: Account, m: GmailMessage) {
   const headers = m.payload?.headers || [];
   await query(
-    `INSERT INTO mailbox_messages(account_id,gmail_id,thread_id,subject,sender,recipients,snippet,labels,headers,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(account_id,gmail_id) DO UPDATE SET labels=EXCLUDED.labels,headers=EXCLUDED.headers,snippet=EXCLUDED.snippet`,
+    `INSERT INTO mailbox_messages(account_id,gmail_id,thread_id,subject,sender,recipients,snippet,labels,headers,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(account_id,gmail_id) DO UPDATE SET thread_id=EXCLUDED.thread_id,subject=EXCLUDED.subject,sender=EXCLUDED.sender,recipients=EXCLUDED.recipients,received_at=EXCLUDED.received_at,labels=EXCLUDED.labels,headers=EXCLUDED.headers,snippet=EXCLUDED.snippet`,
     [
       account.id,
       m.id,
@@ -23,6 +23,8 @@ export async function saveMailboxMessage(account: Account, m: GmailMessage) {
       new Date(Number(m.internalDate) || Date.now()),
     ],
   );
+  // Drafts may reference a sent message but have not been delivered as replies.
+  if ((m.labelIds || []).includes('DRAFT')) return;
   const outboundId = header(m, 'Message-ID').replace(/^<|>$/g, '');
   if ((m.labelIds || []).includes('SENT')) {
     await query(
@@ -71,9 +73,7 @@ async function fetchMessage(account: Account, messageId: string) {
     else throw e;
   }
 }
-export async function syncMailbox(
-  account: Account,
-): Promise<{
+export async function syncMailbox(account: Account): Promise<{
   more: boolean;
   processed: number;
   busy?: boolean;

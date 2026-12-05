@@ -574,3 +574,162 @@ it('imports IMAP headers in bounded batches, refreshes labels, prunes deletions,
   ).toBeNull();
   expect(server.close).toHaveBeenCalledTimes(4);
 });
+
+it('does not count an unsent draft as a recipient reply', async () => {
+  await sent();
+  const [delivery] = await query('SELECT * FROM deliveries');
+  await saveMailboxMessage(await account(), {
+    id: 'draft-reply',
+    threadId: 'thread',
+    labelIds: ['DRAFT'],
+    payload: { headers: [{ name: 'In-Reply-To', value: `<${delivery.rfc_id}>` }] },
+  });
+  expect(await query("SELECT * FROM events WHERE kind='reply'")).toHaveLength(0);
+  expect((await query('SELECT * FROM deliveries'))[0].replied_at).toBeNull();
+  expect(await query("SELECT * FROM mailbox_messages WHERE gmail_id='draft-reply'")).toHaveLength(
+    1,
+  );
+});
+
+it('refreshes changed mailbox metadata when the same message is synced again', async () => {
+  const a = await account();
+  await saveMailboxMessage(a, {
+    id: 'editable',
+    threadId: 'old-thread',
+    labelIds: ['DRAFT'],
+    payload: { headers: [{ name: 'Subject', value: 'Old draft' }] },
+  });
+  await saveMailboxMessage(a, {
+    id: 'editable',
+    threadId: 'new-thread',
+    labelIds: ['DRAFT'],
+    internalDate: '1700000000000',
+    payload: {
+      headers: [
+        { name: 'Subject', value: 'Updated draft' },
+        { name: 'From', value: 'sender@example.com' },
+        { name: 'To', value: 'recipient@example.com' },
+      ],
+    },
+  });
+  expect(
+    (await query("SELECT * FROM mailbox_messages WHERE gmail_id='editable'"))[0],
+  ).toMatchObject({
+    subject: 'Updated draft',
+    sender: 'sender@example.com',
+    recipients: 'recipient@example.com',
+    thread_id: 'new-thread',
+  });
+});
+
+it('creates only one PDF share when a document ID is repeated in the composition', async () => {
+  await query(
+    "INSERT INTO documents(id,user_id,name,data,pages) VALUES('doc','user-a','test.pdf',$1,1)",
+    [Buffer.from('%PDF-test')],
+  );
+  mocks.gmail.mockResolvedValue({ id: 'sent', threadId: 'thread' });
+  const result = await sendMessage('user-a', { ...compose, documentIds: ['doc', 'doc'] });
+  expect(result.deliveries[0].status).toBe('sent');
+  expect(await query('SELECT * FROM document_shares')).toHaveLength(1);
+});
+
+it('preserves INBOX and draft flags when IMAP does not return Gmail labels', async () => {
+  await query("UPDATE accounts SET provider='app_password' WHERE id='account-a'");
+  mocks.imapClient.mockReturnValue({
+    connect: vi.fn(),
+    close: vi.fn(),
+    list: vi.fn().mockResolvedValue([{ path: 'INBOX', flags: new Set() }]),
+    mailboxOpen: vi.fn().mockResolvedValue({ uidValidity: 1n }),
+    search: vi.fn().mockResolvedValue([1]),
+    fetch: async function* () {
+      yield { uid: 1, headers: Buffer.from('Subject: draft\r\n\r\n'), flags: new Set(['\\Draft']) };
+    },
+  });
+  await syncMailbox(await account());
+  const [message] = await query("SELECT labels FROM mailbox_messages WHERE account_id='account-a'");
+  expect(message.labels).toEqual(expect.arrayContaining(['INBOX', 'DRAFT', 'UNREAD']));
+});
+
+it('lists only owned accounts without credential material', async () => {
+  const { GET } = await import('@/app/api/accounts/route');
+  const response = await GET(req('/api/accounts'));
+  const rows = await response.json();
+  expect(rows).toHaveLength(1);
+  expect(rows[0].id).toBe('account-a');
+  expect(rows[0]).not.toHaveProperty('refresh_token');
+  expect(rows[0]).not.toHaveProperty('access_token');
+});
+
+it('paginates and searches mailbox metadata and rejects another workspace', async () => {
+  const { GET } = await import('@/app/api/mailbox/route');
+  const a = await account();
+  for (let i = 0; i < 26; i++)
+    await saveMailboxMessage(a, {
+      id: `mail-${i}`,
+      threadId: `thread-${i}`,
+      payload: {
+        headers: [{ name: 'Subject', value: i === 25 ? 'Unique subject' : 'Other subject' }],
+      },
+    });
+  const first = await (await GET(req('/api/mailbox?accountId=account-a'))).json();
+  expect(first).toMatchObject({ hasMore: true, total: 26 });
+  expect(first.messages).toHaveLength(25);
+  const second = await (await GET(req('/api/mailbox?accountId=account-a&page=1'))).json();
+  expect(second.messages).toHaveLength(1);
+  const found = await (await GET(req('/api/mailbox?accountId=account-a&q=Unique'))).json();
+  expect(found.messages).toHaveLength(1);
+  expect((await GET(req('/api/mailbox?accountId=account-b'))).status).toBe(404);
+});
+
+it('downloads shared PDFs, records download events, and blocks revoked shares', async () => {
+  const { GET } = await import('@/app/api/public/documents/[token]/file/route');
+  const bytes = Buffer.from('%PDF-test-download');
+  await query(
+    "INSERT INTO documents(id,user_id,name,data,pages) VALUES('doc','user-a','test.pdf',$1,1)",
+    [bytes],
+  );
+  mocks.gmail.mockResolvedValue({ id: 'sent', threadId: 'thread' });
+  await sendMessage('user-a', { ...compose, documentIds: ['doc'] });
+  const [share] = await query('SELECT * FROM document_shares');
+  const response = await GET(req(`/api/public/documents/${share.token}/file?download=1`));
+  expect(response.headers.get('content-disposition')).toContain('attachment');
+  expect(response.headers.get('cache-control')).toContain('no-store');
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+  expect(await query("SELECT * FROM events WHERE kind='download'")).toHaveLength(1);
+  await query('UPDATE document_shares SET revoked=true');
+  expect((await GET(req(`/api/public/documents/${share.token}/file`))).status).toBe(404);
+});
+
+it('sends and revokes an invitation, and removes failed invitation attempts', async () => {
+  const { POST, DELETE } = await import('@/app/api/invites/route');
+  mocks.gmail.mockResolvedValue({ id: 'invite-sent' });
+  const input = { email: 'invitee@example.com', accountId: 'account-a' };
+  expect((await POST(req('/api/invites', 'POST', input))).status).toBe(200);
+  const [invitation] = await query('SELECT * FROM invitations');
+  expect(mocks.gmail).toHaveBeenCalledOnce();
+  expect((await DELETE(req('/api/invites', 'DELETE', { id: invitation.id }))).status).toBe(200);
+  expect(await query('SELECT * FROM invitations')).toHaveLength(0);
+  mocks.gmail.mockRejectedValue(new Error('network unavailable'));
+  expect((await POST(req('/api/invites', 'POST', input))).status).toBe(500);
+  expect(await query('SELECT * FROM invitations')).toHaveLength(0);
+});
+
+it('validates timezone updates and requires confirmation for workspace deletion', async () => {
+  const { PATCH, DELETE } = await import('@/app/api/settings/route');
+  expect((await PATCH(req('/api/settings', 'PATCH', { timezone: 'Asia/Kolkata' }))).status).toBe(
+    200,
+  );
+  expect((await currentUser())?.timezone).toBe('Asia/Kolkata');
+  expect((await PATCH(req('/api/settings', 'PATCH', { timezone: 'Not/AZone' }))).status).toBe(400);
+  expect(
+    (await DELETE(req('/api/settings', 'DELETE', { confirm: 'wrong@example.com' }))).status,
+  ).toBe(400);
+  await sent();
+  expect(
+    (await DELETE(req('/api/settings', 'DELETE', { confirm: 'owner@example.com' }))).status,
+  ).toBe(200);
+  expect(await query("SELECT * FROM users WHERE id='user-a'")).toHaveLength(0);
+  expect(await query('SELECT * FROM messages')).toHaveLength(0);
+  expect(await query("SELECT * FROM users WHERE id='user-b'")).toHaveLength(1);
+  expect(await currentUser()).toBeNull();
+});
