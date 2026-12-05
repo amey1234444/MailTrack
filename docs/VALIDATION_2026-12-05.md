@@ -59,3 +59,7 @@ Node is pinned to 24.x to match Vercel project settings and CI. Vitest is upgrad
 - No Vercel firewall settings were changed. Application rate limits complement platform DDoS mitigation; they do not make the application immune to attacks.
 - End-to-end encryption was not implemented. UI/privacy wording accurately discloses server access; credential encryption at rest and TLS are not represented as end-to-end encryption.
 - Production Gmail send/receive/open/click/reply acceptance remains outstanding, and no test email was sent.
+
+## Remote validation follow-up
+
+GitHub Actions run 47544873824 for commit `2db9c3` passed installation, PostgreSQL migrations twice, production-mode tests, type checking, production build and the full dependency audit. The Vercel check for the same commit reported failure; its authenticated build logs are still needed to identify the cause. The new failed preview is https://vercel.com/amey-bhagwatkars-projects/mailtrack/9ZME94Qkh4LP2Le954sM9yti9QSz . No successful deployment is claimed.

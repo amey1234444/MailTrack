@@ -162,7 +162,7 @@ npm audit --omit=dev
 
 The automated tests include UI component interactions in jsdom and use **PGlite (real embedded PostgreSQL)** for schema and query execution, and stub external Gmail/Google network calls, IMAP/SMTP transports, and the Next cookie adapter. They cover tenant isolation, token encryption, origin enforcement, invitations and state binding, batch/idempotent sends, uncertain-send reconciliation, pixel and click collection, reply matching, full/history sync, expired history, PDF event validation, analytics, CSV export and cascading deletion.
 
-Live App Password authentication, real message delivery, actual Gmail image caching and a deployed Vercel/database combination must be verified with your own credentials after deployment. The dashboard was visually reviewed in the browser preview; subsequent browser interaction checks were blocked by the browser environment, so full browser end-to-end verification is not claimed. Passing local tests is not a guarantee of perfect tracking or production readiness for every scale.
+Live App Password authentication, real message delivery, actual Gmail image caching and a deployed Vercel/database combination must be verified with your own credentials after deployment. The redesigned dashboard has automated component coverage, but browser access to the local preview was blocked; visual, mobile and full browser end-to-end verification remain outstanding. Passing local tests is not a guarantee of perfect tracking or production readiness for every scale.
 
 CI runs tests, TypeScript checks, a production build and the production-dependency vulnerability audit for pushes and pull requests.
 
