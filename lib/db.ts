@@ -8,6 +8,8 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
   const pool = (globalDb.mailtrackPool ??= new Pool({
     connectionString: process.env.DATABASE_URL,
     max: 5,
+    statement_timeout: 15000,
+    query_timeout: 20000,
     idleTimeoutMillis: 10000,
     connectionTimeoutMillis: 10000,
   }));

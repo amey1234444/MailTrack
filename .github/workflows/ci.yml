@@ -37,4 +37,4 @@ jobs:
           NODE_ENV: production
       - run: npm run typecheck
       - run: npm run build
-      - run: npm audit --omit=dev
+      - run: npm audit

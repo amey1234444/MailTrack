@@ -45,7 +45,7 @@ Existing OAuth connections remain supported only if the operator retains their G
 ### 3. Import this repository into Vercel
 
 - Framework: **Next.js**
-- Node.js: **24.x** recommended (minimum 22.13)
+- Node.js: **24.x** (pinned in package.json to match CI and avoid automatic major-version changes)
 - Install command: `npm ci`
 - Build command: `npm run vercel-build` (configured in `vercel.json`)
 - Output: leave the Next.js default
@@ -177,3 +177,22 @@ IMAP visibility is limited to folders exposed by Gmail; expose All Mail, Spam an
 ## Public pages and sign-in
 
 `/` is the product home page, `/login` signs in or creates a workspace using verified Gmail App Password credentials, `/help` explains connection steps, and `/workspace` requires a valid session. `/connect` adds a mailbox to the current workspace. Missing configuration or database failures never fall back to sample data. To allow public signup, leave `ALLOWED_EMAILS` empty; keep an allowlist for a private deployment. Account policies must support App Passwords. Dashboard activity refreshes every 30 seconds while visible; mailbox sync remains periodic.
+
+## Workspace interface and request hardening
+
+The workspace uses a compact, responsive dark/light dashboard, searchable message tables, accessible dialogs, and an interactive seven-calendar-day engagement chart. Keyboard users can inspect daily counts or open the chart data table. The theme preference is stored locally; mailbox data is not stored in browser local storage. Settings explains the actual encryption boundary and can sign out other devices.
+
+Additional safeguards:
+
+- Shared API limits: 600 requests/minute per platform-verified address; authentication routes 40/minute, plus existing App Password limits of 20/IP and 10/email per 15 minutes. Authenticated operations also have a 240/minute user budget. Sync has separate 60/minute and 300/hour budgets. Limits are atomic and persistent in PostgreSQL and fail closed on storage errors. Rejected requests include Retry-After.
+- IP attribution trusts only Vercel's overwritten header when VERCEL=1. Other hosting environments use a shared unknown-address bucket; configure a trusted reverse-proxy strategy before using this at scale elsewhere. Do not trust arbitrary X-Forwarded-For.
+- Every wrapped API mutation validates Origin and rejects cross-site Fetch Metadata. JSON requests require application/json. JSON bodies are limited to 100,000 bytes and PDF multipart requests to 3.5 MB while reading the stream, even without Content-Length. PDF content retains its 3 MB/200-page limit.
+- Successful sign-in replaces the current browser session. Settings can revoke every other workspace session. API responses are no-store. Database statements and queries have time limits.
+- Protected HTML uses fresh CSP script nonces with strict-dynamic; /workspace, /login, /connect, /approve and /d are dynamically rendered. Public static pages retain the baseline CSP. Styles retain unsafe-inline for React styles; this is not a claim that all inline styles are blocked.
+- Malformed document/link tokens are rejected before lookup. Existing ownership checks, encryption, parameterized queries, escaped email HTML and export protections remain in place.
+
+Application limits are not volumetric DDoS protection. Use Vercel's platform firewall, review WAF rules and traffic alerts in the deployment account, and monitor database/hosting usage. No immunity from attacks is claimed. Do not challenge all pixel or document endpoints: Gmail image proxies and recipients must still be able to reach them. No firewall setting or paid service was enabled by this source change.
+
+**Encryption:** MailTrack is not end-to-end encrypted. Credentials are encrypted at rest and Gmail connections use TLS, but the server processes mail and the operator can access stored message content, metadata and PDFs. The UI and privacy page explicitly disclose this.
+
+References: [Geist design system](https://vercel.com/geist/introduction), [Geist colors](https://vercel.com/geist/colors), [Next.js CSP](https://nextjs.org/docs/app/guides/content-security-policy), [OWASP CSRF prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html), [Vercel Firewall](https://vercel.com/docs/vercel-firewall).

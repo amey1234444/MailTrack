@@ -733,3 +733,40 @@ it('validates timezone updates and requires confirmation for workspace deletion'
   expect(await query("SELECT * FROM users WHERE id='user-b'")).toHaveLength(1);
   expect(await currentUser()).toBeNull();
 });
+
+it('applies shared API rate limits with retry instructions and no caching', async () => {
+  await query(
+    "INSERT INTO rate_limits(key,hits,reset_at) VALUES($1,600,now()+interval '1 minute')",
+    [`request:api:${hash('unknown')}`],
+  );
+  const response = await dashboard(req('/api/dashboard'));
+  expect(response.status).toBe(429);
+  expect(Number(response.headers.get('retry-after'))).toBeGreaterThan(0);
+  expect(response.headers.get('cache-control')).toContain('no-store');
+});
+it('rotates the current browser session on successful reauthentication', async () => {
+  const response = await passwordConnect(req('/api/auth/password', 'POST', credentials));
+  expect(response.status).toBe(200);
+  expect(
+    await query('SELECT * FROM sessions WHERE token_hash=$1', [hash('session-a')]),
+  ).toHaveLength(0);
+  expect(await currentUser()).not.toBeNull();
+});
+it('revokes other devices only within the signed-in workspace', async () => {
+  const { DELETE } = await import('@/app/api/auth/sessions/route');
+  await query(
+    "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES('other-a','user-a',now()+interval '1 day'),('other-b','user-b',now()+interval '1 day')",
+  );
+  expect((await DELETE(req('/api/auth/sessions', 'DELETE'))).status).toBe(200);
+  expect(await query("SELECT * FROM sessions WHERE token_hash='other-a'")).toHaveLength(0);
+  expect(await query("SELECT * FROM sessions WHERE token_hash='other-b'")).toHaveLength(1);
+  expect((await currentUser())?.id).toBe('user-a');
+});
+it('central CSRF enforcement rejects writes before any database changes', async () => {
+  const { DELETE } = await import('@/app/api/auth/sessions/route');
+  expect(
+    (await DELETE(new Request('https://mail.example.com/api/auth/sessions', { method: 'DELETE' })))
+      .status,
+  ).toBe(403);
+  expect((await currentUser())?.id).toBe('user-a');
+});

@@ -13,10 +13,10 @@ Existing erroneous reply events are not deleted automatically. These fixes preve
 
 ## Executed checks
 
-- 62 tests passed across six suites, including a run with `NODE_ENV=production` through the supported test launcher.
+- 74 tests passed across eight suites, including a run with `NODE_ENV=production` through the supported test launcher.
 - TypeScript check passed.
 - Next.js production build passed.
-- Production dependency audit: zero reported vulnerabilities.
+- Full dependency audit, including test tooling: zero reported vulnerabilities.
 - Regression tests reproduced the draft false-positive and stale metadata defects before fixes.
 
 | Feature | Evidence and boundary |
@@ -40,3 +40,22 @@ No test email was sent. This execution environment cannot resolve `smtp.gmail.co
 The previously recorded Vercel branch domain redirects to Vercel SSO. Public pixel, link and PDF routes need an accessible deployment. The current public production URL is still required for live validation. No production deployment or merge was performed.
 
 A complete acceptance run still needs: sign in on the actual deployment, send one explicitly labeled tracked email to the user-designated test inbox, confirm receipt, open/click/view/download its PDF, reply from the recipient inbox, sync, and verify the resulting analytics. SMTP acceptance alone must not be reported as inbox delivery, and an image request must not be reported as proof of reading.
+
+
+## Workspace redesign and hardening follow-up
+
+The workspace now has a Geist-inspired dark/light theme, compact navigation, a responsive metrics grid, refined tables/status badges, an interactive line chart, exact-value keyboard controls, and a chart data table. Dates are seven consecutive calendar days in the selected timezone, including DST boundaries. Requests discard stale dashboard responses and show update errors. Settings includes accurate privacy disclosures and sign-out of other devices.
+
+API changes add persistent shared request limits, a per-user budget, separate sync limits, Retry-After on 429 responses, centralized Origin/Fetch Metadata checks, strict JSON content type and streamed byte limits for JSON/PDF upload. Sign-in rotates the current session; the session-revocation endpoint preserves the active device and other tenants. Database queries have deadlines. Protected HTML uses per-request CSP nonces. Public static pages retain the baseline policy. Existing tenant-isolation and consent tests continue to pass.
+
+Protected login/connect HTML was fetched from the production build in an isolated local smoke check: all 12 script tags on each page matched its CSP nonce and Cache-Control was private, no-store. Unconfigured workspace access redirected to login. This does not verify live mailbox authentication.
+
+Node is pinned to 24.x to match Vercel project settings and CI. Vitest is upgraded to 5.1.2; this resolves the full audit's test-tooling vulnerabilities, including tinypool. CI now audits both production and development dependencies. Deployment scripts label the tests, build and migration stages; missing credentials still fail closed.
+
+### Limits of this follow-up
+
+- The cloud browser could not reach the local preview; no visual browser acceptance, mobile-device acceptance or screenshot verification is claimed for the redesign. React/jsdom interactions and chart semantics were tested.
+- Vercel logs provided by the user show Node 26 selection and dependency warnings, but stop before the actual fatal error. These warnings are addressed; the underlying prior deployment failure is not inferred from an incomplete log.
+- No Vercel firewall settings were changed. Application rate limits complement platform DDoS mitigation; they do not make the application immune to attacks.
+- End-to-end encryption was not implemented. UI/privacy wording accurately discloses server access; credential encryption at rest and TLS are not represented as end-to-end encryption.
+- Production Gmail send/receive/open/click/reply acceptance remains outstanding, and no test email was sent.

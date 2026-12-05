@@ -1,3 +1,4 @@
+export const dynamic = 'force-dynamic';
 import ConnectForm from '@/components/connect-form';
 export default function Connect() {
   return (

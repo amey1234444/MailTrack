@@ -1,5 +1,5 @@
 import { PDFDocument } from 'pdf-lib';
-import { api } from '@/lib/http';
+import { api, readBody } from '@/lib/http';
 import { requireUser } from '@/lib/auth';
 import { sameOrigin, id, HttpError, rateLimit } from '@/lib/security';
 import { query } from '@/lib/db';
@@ -18,7 +18,10 @@ export const POST = api(async (req) => {
   await rateLimit(`upload:${user.id}`, 20, 3600);
   if (Number(req.headers.get('content-length') || 0) > 3500000)
     throw new HttpError(413, 'PDF must be smaller than 3 MB');
-  const form = await req.formData();
+  const bytes = await readBody(req, 3500000);
+  const form = await new Response(bytes, {
+    headers: { 'Content-Type': req.headers.get('content-type') || '' },
+  }).formData();
   const file = form.get('file');
   if (!(file instanceof File) || file.size > 3000000 || file.size < 5)
     throw new HttpError(400, 'Choose a PDF smaller than 3 MB');

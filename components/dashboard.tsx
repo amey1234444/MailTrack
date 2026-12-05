@@ -1,6 +1,8 @@
 'use client';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useId } from 'react';
 import {
+  Sun,
+  Moon,
   ArrowUpRight,
   ArrowDownToLine,
   ArrowRight,
@@ -45,6 +47,8 @@ import type {
   MailboxView,
 } from '@/lib/ui-types';
 import Switch from './ui/switch';
+import ActivityChart from './activity-chart';
+import './workspace.css';
 import DocumentAnalytics from './document-analytics';
 type Tab = 'Overview' | 'Tracked emails' | 'Mailbox' | 'Documents' | 'Accounts' | 'Settings';
 type User = {
@@ -101,6 +105,7 @@ function Modal({
   onClose: () => void;
   wide?: boolean;
 }) {
+  const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
@@ -108,6 +113,7 @@ function Modal({
   return (
     <dialog
       ref={ref}
+      aria-labelledby={titleId}
       className={`modal ${wide ? 'wide' : ''}`}
       onCancel={onClose}
       onClick={(e) => {
@@ -115,7 +121,7 @@ function Modal({
       }}
     >
       <div className="modal-head">
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <button aria-label="Close dialog" className="icon-button" onClick={onClose}>
           <X size={21} />
         </button>
@@ -136,6 +142,13 @@ export default function Dashboard({
   configured: boolean;
   databaseError: boolean;
 }) {
+  const [theme, setTheme] = useState('dark');
+  useEffect(() => {
+    try {
+      setTheme(localStorage.getItem('mt-theme') === 'light' ? 'light' : 'dark');
+    } catch {}
+  }, []);
+  const loadVersion = useRef(0);
   const [documentAnalytics, setDocumentAnalytics] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('Overview');
   const [data, setData] = useState<DashboardData>(emptyData);
@@ -171,6 +184,8 @@ export default function Dashboard({
   );
   const load = useCallback(
     async (silent = false) => {
+      if (!configured) return;
+      const version = ++loadVersion.current;
       if (!silent) setLoading(true);
       try {
         const [next, a, d] = await Promise.all([
@@ -178,6 +193,8 @@ export default function Dashboard({
           api<AccountView[]>('/api/accounts'),
           api<DocumentView[]>('/api/documents'),
         ]);
+        if (version !== loadVersion.current) return;
+        setError('');
         setData(next);
         setAccounts(a);
         setDocs(d);
@@ -187,6 +204,7 @@ export default function Dashboard({
           next.activity[0] &&
           latestEvent.current &&
           latestEvent.current !== next.activity[0].id &&
+          'Notification' in window &&
           Notification.permission === 'granted'
         )
           new Notification('New MailTrack activity', {
@@ -194,12 +212,12 @@ export default function Dashboard({
           });
         latestEvent.current = next.activity[0]?.id || null;
       } catch (e) {
-        setError((e as Error).message);
+        if (version === loadVersion.current) setError((e as Error).message);
       } finally {
-        setLoading(false);
+        if (version === loadVersion.current) setLoading(false);
       }
     },
-    [false, search, page, notify],
+    [configured, search, page, notify],
   );
   useEffect(() => {
     const timer = setTimeout(() => void load(), 250);
@@ -210,7 +228,7 @@ export default function Dashboard({
       if (document.visibilityState === 'visible') void load(true);
     }, 30000);
     return () => clearInterval(timer);
-  }, [false, load]);
+  }, [load]);
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     if (p.has('error')) setError(p.get('error')!);
@@ -283,7 +301,10 @@ export default function Dashboard({
     { name: 'Settings', icon: Settings },
   ];
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-theme={theme}>
+      <a className="skip-link" href="#workspace-content">
+        Skip to workspace
+      </a>
       <aside className={`sidebar ${sidebar ? 'is-open' : ''}`}>
         <a href="/" className="brand">
           <span className="brand-icon">
@@ -300,11 +321,12 @@ export default function Dashboard({
           <ChevronDown size={15} />
         </div>
         <div className="nav-label">WORKSPACE</div>
-        <nav>
+        <nav aria-label="Workspace navigation">
           {tabs.map(({ name, icon: Icon }) => (
             <button
               key={name}
               className={tab === name ? 'active' : ''}
+              aria-current={tab === name ? 'page' : undefined}
               onClick={() => {
                 setTab(name);
                 setSidebar(false);
@@ -321,13 +343,14 @@ export default function Dashboard({
         <div className="sidebar-bottom">
           <div className="clarity-card">
             <ShieldCheck size={22} />
-            <strong>Clarity, with context.</strong>
+            <strong>Your data, explained.</strong>
             <p>
-              Activity is a signal.
-              <br />A reply is a conversation.
+              Credentials encrypted at rest.
+              <br />
+              Mail processed by this service.
             </p>
             <a href="/privacy">
-              How tracking works <ArrowUpRight size={14} />
+              Privacy & security <ArrowUpRight size={14} />
             </a>
           </div>
           <button className="profile" onClick={() => setTab('Settings')}>
@@ -368,9 +391,30 @@ export default function Dashboard({
             <strong>{tab}</strong>
           </div>
           <div className="top-actions">
+            <button
+              className="icon-button"
+              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+              onClick={() => {
+                const next = theme === 'dark' ? 'light' : 'dark';
+                setTheme(next);
+                try {
+                  localStorage.setItem('mt-theme', next);
+                } catch {}
+              }}
+            >
+              {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+            <button
+              className="icon-button"
+              aria-label="Refresh workspace"
+              disabled={loading || !configured}
+              onClick={() => void load()}
+            >
+              <RefreshCw size={17} className={loading ? 'spin' : ''} />
+            </button>
             <span className="live-indicator">
               <i />
-              {lastUpdated ? 'Connected' : 'Your workspace'}
+              {error ? 'Update failed' : lastUpdated ? 'Up to date' : 'Not synced'}
             </span>
             <a
               href="https://github.com/amey1234444/MailTrack"
@@ -382,11 +426,12 @@ export default function Dashboard({
             </a>
           </div>
         </header>
-        <div className="content">
+        <div className="content" id="workspace-content" tabIndex={-1} aria-busy={loading}>
           {false}
           {databaseError && (
             <div className="alert error">
-              The database could not be reached. Check DATABASE_URL and run the migration.
+              Your workspace is temporarily unavailable. Please try again or contact the service
+              operator.
             </div>
           )}
           {error && (
@@ -409,12 +454,13 @@ export default function Dashboard({
           )}
           <div className="page-heading">
             <div>
-              <div className="eyebrow">YOUR EMAIL, A LITTLE CLEARER</div>
-              <h1>{tab === 'Overview' ? 'Good things start with a conversation.' : tab}</h1>
+              <div className="eyebrow">WORKSPACE ANALYTICS</div>
+              <h1>{tab}</h1>
               <p>
                 {
                   {
-                    Overview: 'A thoughtful overview of what happens after you hit send.',
+                    Overview:
+                      'Monitor deliveries, engagement and replies across your connected mailboxes.',
                     'Tracked emails': 'Every message, every recorded interaction, in one place.',
                     Mailbox:
                       'Your connected mailbox history. Existing emails do not have retroactive open tracking.',
@@ -514,7 +560,7 @@ export default function Dashboard({
                 <section className="panel chart-panel">
                   <div className="panel-heading">
                     <div>
-                      <h2>A little momentum</h2>
+                      <h2>Engagement</h2>
                       <p>Recorded engagement over the last 7 days</p>
                     </div>
                     <span className="pill">
@@ -523,17 +569,6 @@ export default function Dashboard({
                     </span>
                   </div>
                   <ActivityChart data={data.chart} timezone={timezone} />
-                  <div className="chart-legend">
-                    <span>
-                      <i className="legend-dot lime" />
-                      Recorded opens
-                    </span>
-                    <span>
-                      <i className="legend-dot purple" />
-                      Link clicks
-                    </span>
-                    <small>Displayed in {timezone}</small>
-                  </div>
                 </section>
                 <section className="panel activity-panel">
                   <div className="panel-heading">
@@ -573,7 +608,7 @@ export default function Dashboard({
                     {!data.activity.length && (
                       <Empty
                         icon={Eye}
-                        title="The next chapter is unwritten"
+                        title="No activity yet"
                         text="Send your first tracked email. Recorded activity will appear here."
                       />
                     )}
@@ -589,8 +624,8 @@ export default function Dashboard({
             <section className="panel message-panel">
               <div className="panel-heading">
                 <div>
-                  <h2>{tab === 'Overview' ? 'Your recent conversations' : 'All tracked emails'}</h2>
-                  <p>Small signals. A fuller picture.</p>
+                  <h2>{tab === 'Overview' ? 'Recent emails' : 'All tracked emails'}</h2>
+                  <p>Delivery status and recipient activity.</p>
                 </div>
                 <div className="table-actions">
                   {tab === 'Overview' ? (
@@ -703,7 +738,13 @@ export default function Dashboard({
               {!data.messages.length && (
                 <Empty
                   icon={Mail}
-                  title={loading ? 'Loading conversations…' : 'Make your first connection'}
+                  title={
+                    loading
+                      ? 'Loading conversations…'
+                      : search
+                        ? 'No matching emails'
+                        : 'Make your first connection'
+                  }
                   text="Compose a tracked email to start a conversation and see its activity."
                 />
               )}
@@ -810,6 +851,21 @@ export default function Dashboard({
           )}
           {tab === 'Settings' && (
             <section className="panel settings-panel">
+              <div className="security-summary">
+                <ShieldCheck size={24} />
+                <h2>Privacy & security</h2>
+                <p>
+                  Mailbox credentials are encrypted at rest with AES-256-GCM. Gmail connections use
+                  TLS. Your workspace requires sign-in, and requests are rate limited.
+                </p>
+                <p>
+                  This service is not end-to-end encrypted. Its server processes mail for sending
+                  and sync; the deployment operator can access stored content.
+                </p>
+                <a className="text-button" href="/privacy">
+                  Read the full privacy details <ArrowUpRight size={15} />
+                </a>
+              </div>
               <div>
                 <h2>Workspace preferences</h2>
                 <p>Times are displayed in your chosen timezone. CSV exports use UTC.</p>
@@ -875,6 +931,24 @@ export default function Dashboard({
                 />
               </div>
               <div>
+                <h2>Session security</h2>
+                <p>
+                  Sessions expire after seven days. If you used a shared device, revoke its access
+                  without signing out here.
+                </p>
+                <button
+                  className="button secondary"
+                  onClick={() =>
+                    void action(async () => {
+                      await api('/api/auth/sessions', { method: 'DELETE' });
+                      setNotice('Other sessions signed out. This device remains signed in.');
+                    })
+                  }
+                >
+                  Sign out other devices
+                </button>
+              </div>
+              <div>
                 <h2>Your data, your choice</h2>
                 <p>
                   Disconnect a mailbox in Accounts to remove stored access and delete its synced
@@ -930,7 +1004,7 @@ export default function Dashboard({
               Open events reflect image loads, not proof of reading.{' '}
               <a href="/privacy">Understand the signals</a>
             </span>
-            <span className="footer-brand">Made for better conversations.</span>
+            <span className="footer-brand">MailTrack · Workspace</span>
           </footer>
         </div>
       </main>
@@ -1096,58 +1170,6 @@ function Empty({ icon: Icon, title, text }: { icon: LucideIcon; title: string; t
       </span>
       <h3>{title}</h3>
       <p>{text}</p>
-    </div>
-  );
-}
-function ActivityChart({ data, timezone }: { data: DashboardData['chart']; timezone: string }) {
-  const rows = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(Date.now() - (6 - i) * 86400000);
-    const day = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(d);
-    return {
-      label: new Intl.DateTimeFormat('en', { timeZone: timezone, weekday: 'short' }).format(d),
-      ...(data.find((r) => r.day === day) || { opens: 0, clicks: 0 }),
-    };
-  });
-  const max = Math.max(10, ...rows.map((r) => r.opens + r.clicks));
-  const top = Math.ceil(max / 10) * 10;
-  return (
-    <div className="chart">
-      <div className="chart-y">
-        {[top, Math.round(top * 0.75), Math.round(top * 0.5), Math.round(top * 0.25), 0].map(
-          (n, i) => (
-            <span key={i}>{n}</span>
-          ),
-        )}
-      </div>
-      <div className="chart-plot">
-        <div className="chart-grid">
-          {[0, 1, 2, 3, 4].map((n) => (
-            <div key={n} />
-          ))}
-        </div>
-        <div className="chart-bars">
-          {rows.map((r, i) => (
-            <div className="bar-column" key={i}>
-              <div className="bar-space">
-                <div
-                  className="bar-stack"
-                  style={{ height: `${((r.opens + r.clicks) / top) * 100}%` }}
-                  title={`${r.label}: ${r.opens} opens, ${r.clicks} clicks`}
-                >
-                  <div className="bar-click" style={{ flex: r.clicks }} />
-                  <div className="bar-open" style={{ flex: r.opens }} />
-                </div>
-              </div>
-              <span>{r.label}</span>
-            </div>
-          ))}
-        </div>
-      </div>
     </div>
   );
 }
