@@ -31,10 +31,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run db:migrate
-      - run: npm run db:migrate
-      - run: npm test
+      - run: npm run typecheck
+      - name: Validate the Vercel deployment command
+        run: npm run vercel-build
         env:
           NODE_ENV: production
-      - run: npm run typecheck
-      - run: npm run build
+          VERCEL: '1'
+          VERCEL_ENV: preview
+          VERCEL_URL: mailtrack-ci.example.com
+          # Disposable CI fixtures only; never used by a real deployment.
+          TOKEN_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          CRON_SECRET: ci-only-placeholder-not-a-deployment-secret
       - run: npm audit

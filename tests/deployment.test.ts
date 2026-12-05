@@ -1,5 +1,6 @@
 import { it, expect } from 'vitest';
 import { validateEnvironment } from '../scripts/config.mjs';
+import { spawnSync } from 'node:child_process';
 const valid = {
   APP_URL: 'https://mail.example.com',
   DATABASE_URL: 'postgresql://user:pass@db.example.com/mail',
@@ -28,4 +29,26 @@ it('uses Vercel production URL without APP_URL or Google OAuth credentials', () 
       VERCEL_PROJECT_PRODUCTION_URL: 'mailtrack.vercel.app',
     }),
   ).toEqual([]);
+});
+
+it.each(['preview', 'production'])('reports configuration failures safely in the %s build', (scope) => {
+  const result = spawnSync(process.execPath, ['scripts/vercel-build.mjs'], {
+    encoding: 'utf8',
+    env: {
+      NODE_ENV: 'production',
+      VERCEL_ENV: scope,
+      VERCEL_URL: 'mailtrack-ci.example.com',
+      DATABASE_URL: 'postgresql://user:private-password@db.example.com/mail',
+      TOKEN_ENCRYPTION_KEY: 'invalid-private-key',
+    },
+  });
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain(`configuration (${scope === 'preview' ? 'Preview' : 'Production'} environment)`);
+  expect(result.stdout).toContain('CRON_SECRET is required');
+  expect(result.stdout).toContain('TOKEN_ENCRYPTION_KEY must encode 32 bytes');
+  expect(result.stdout).toContain('then redeploy');
+  expect(result.stdout).not.toContain('private-password');
+  expect(result.stdout).not.toContain('invalid-private-key');
+  expect(result.stdout).not.toContain('deployment stage: tests');
+  expect(result.stdout).not.toContain('deployment stage: database migration');
 });

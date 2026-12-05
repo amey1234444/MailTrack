@@ -63,3 +63,9 @@ Node is pinned to 24.x to match Vercel project settings and CI. Vitest is upgrad
 ## Remote validation follow-up
 
 GitHub Actions run 47544873824 for commit `2db9c3` passed installation, PostgreSQL migrations twice, production-mode tests, type checking, production build and the full dependency audit. The Vercel check for the same commit reported failure; its authenticated build logs are still needed to identify the cause. The new failed preview is https://vercel.com/amey-bhagwatkars-projects/mailtrack/9ZME94Qkh4LP2Le954sM9yti9QSz . No successful deployment is claimed.
+
+## Deployment diagnostic follow-up
+
+The subsequent log confirms installation succeeds with zero audit findings and reaches `scripts/vercel-build.mjs`, but still omits the error output. The cause of the hosted failure remains unconfirmed. Running the script without deployment configuration reproduces a configuration-stage exit; all 74 existing tests also pass with Vercel preview flags.
+
+The deployment script now flushes stage diagnostics synchronously, names the Preview/Production configuration scope, gives configuration remediation instructions, and reports child-process exit codes/signals. Two subprocess regression cases verify early failure in both scopes without leaking secret values or starting tests/migrations. GitHub CI now exercises the exact Vercel deployment command against PostgreSQL with disposable configuration, replacing separate test/build steps. Required configuration checks remain enforced.

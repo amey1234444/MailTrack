@@ -73,6 +73,8 @@ Keep the encryption key stable and backed up securely. Replacing it makes previo
 
 After setting the environment variables, deploy. The Vercel build validates configuration, runs the test suite, creates a production build, then initializes the schema inside a transaction with an advisory lock. A failed test, build or migration fails deployment. No manual database command is required on Vercel. The database role must be allowed to create tables and indexes.
 
+Vercel Production and Preview variables have separate scopes. For this PR branch, configure `DATABASE_URL`, `TOKEN_ENCRYPTION_KEY` and `CRON_SECRET` for Preview (including any branch restriction), then redeploy. The build prints the environment and failing stage without printing secret values. Do not generate a replacement key for an existing encrypted database.
+
 Use a separate database for preview deployments. Do not point untrusted preview code at your production database. Future schema changes must remain compatible with the previously deployed app because build-time migrations precede traffic promotion.
 
 The standard `npm run build` remains available for offline CI builds. Local development can run `npm run db:migrate` explicitly.
@@ -168,7 +170,7 @@ CI runs tests, TypeScript checks, a production build and the production-dependen
 
 ## Deployment validation status
 
-The original GitHub CI run passed. The updated workflow also starts PostgreSQL 16 and runs schema initialization twice to verify first deployment and repeat deployment. Vercel builds run tests before building and initializing the configured database.
+The original GitHub CI run passed. The updated workflow starts PostgreSQL 16, initializes it once, then runs the exact `npm run vercel-build` entry point with disposable preview configuration. This checks configuration validation, production-mode tests, production compilation and repeat schema initialization together. Vercel builds run tests before building and initializing the configured database.
 
 Live App Password authentication, invitation delivery, recipient image loading, PDF rendering in a recipient browser, and production cron execution require a configured deployment and consenting test accounts. These have not been verified against your production services. The app collects mailbox credentials through its secure connection form after deployment. Google client ID and secret are not required.
 
